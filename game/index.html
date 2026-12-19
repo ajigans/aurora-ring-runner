@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aurora Ring Runner</title>
 <style>
-  html,body{margin:0;padding:0;background:#0b1026;height:100%;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif}
-  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 30%,#1b2a5e 0%,#0b1026 70%)}
-  canvas{display:block;box-shadow:0 0 60px rgba(80,255,200,.25);border-radius:6px}
+  html,body{margin:0;padding:0;background:#0b1026;width:100%;height:100%;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif}
+  #wrap{position:fixed;inset:0;background:#0b1026}
+  canvas{display:block;width:100vw;height:100vh}
 </style>
 </head>
 <body>
@@ -16,8 +16,16 @@
 "use strict";
 // Aurora Ring Runner — a twilight island, eight glowing rings, one little plane.
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
-const W=1280,H=720;
-function fit(){const s=Math.min(innerWidth/W,innerHeight/H);cv.style.width=(W*s)+'px';cv.style.height=(H*s)+'px';}
+// Canvas backing store fills the whole viewport. W/H are logical units:
+// the view is scaled so a 1280x720 design always fits, and whichever
+// dimension has spare room simply shows more world (no letterbox bands,
+// no distortion). At exactly 1280x720 the scale is 1 and W=1280,H=720.
+let W=1280,H=720,viewScale=1;
+function fit(){
+  cv.width=innerWidth;cv.height=innerHeight;
+  viewScale=Math.min(innerWidth/1280,innerHeight/720);
+  W=innerWidth/viewScale;H=innerHeight/viewScale;
+}
 addEventListener('resize',fit);fit();
 const clamp=(v,a,b)=>v<a?a:v>b?b:v, lerp=(a,b,t)=>a+(b-a)*t;
 const TAU=Math.PI*2;
@@ -57,7 +65,7 @@ for(let i=0;i<900;i++){
   if(h>28&&h<230&&Math.abs(x)>220) trees.push({x,z,h,s:16+hash(i*3+3)*22});
 }
 const stars=[];
-for(let i=0;i<220;i++) stars.push({x:hash(i*7+1)*W,y:hash(i*7+2)*H*0.55,r:hash(i*7+3)*1.6+0.4,tw:hash(i*7+4)*TAU});
+for(let i=0;i<220;i++) stars.push({x:hash(i*7+1),y:hash(i*7+2)*0.55,r:hash(i*7+3)*1.6+0.4,tw:hash(i*7+4)*TAU});
 
 // ---------- state ----------
 let mode='title'; // title | fly | crash | done
@@ -192,22 +200,49 @@ function setupCamera(){
   const p=plane;
   const F={x:Math.sin(p.heading)*Math.cos(p.pitch),y:Math.sin(p.pitch),z:Math.cos(p.heading)*Math.cos(p.pitch)};
   let R={x:Math.cos(p.heading),y:0,z:-Math.sin(p.heading)};
-  let U={x:R.y*F.z-R.z*F.y,y:R.z*F.x-R.x*F.z,z:R.x*F.y-R.y*F.x};
+  // U = F x R points up (R x F would point down and flip the whole world).
+  let U={x:F.y*R.z-F.z*R.y,y:F.z*R.x-F.x*R.z,z:F.x*R.y-F.y*R.x};
   const cr=Math.cos(p.roll),sr=Math.sin(p.roll);
-  const R2={x:R.x*cr+U.x*sr,y:R.y*cr+U.y*sr,z:R.z*cr+U.z*sr};
-  const U2={x:U.x*cr-R.x*sr,y:U.y*cr-R.y*sr,z:U.z*cr-R.z*sr};
+  // Banking right (roll>0): the camera's right vector dips and its up
+  // vector leans right, so the horizon tilts counter-clockwise on screen.
+  const R2={x:R.x*cr-U.x*sr,y:R.y*cr-U.y*sr,z:R.z*cr-U.z*sr};
+  const U2={x:U.x*cr+R.x*sr,y:U.y*cr+R.y*sr,z:U.z*cr+R.z*sr};
   basis={F,R:R2,U:U2};
   const back=p.onGround?46:58, up=p.onGround?15:19;
   cam={x:p.x-F.x*back+U2.x*up,y:p.y-F.y*back+U2.y*up,z:p.z-F.z*back+U2.z*up};
   if(cam.y<terrainH(cam.x,cam.z)+6)cam.y=terrainH(cam.x,cam.z)+6;
 }
-const FOCAL=760;
-function project(x,y,z){
+const FOCAL=760; // logical px; horizontal FOV stays fixed as W grows
+function camSpace(x,y,z){
   const dx=x-cam.x,dy=y-cam.y,dz=z-cam.z,b=basis;
-  const cz=dx*b.F.x+dy*b.F.y+dz*b.F.z;
-  if(cz<4)return null;
-  const cx=dx*b.R.x+dy*b.R.y+dz*b.R.z, cy=dx*b.U.x+dy*b.U.y+dz*b.U.z;
-  return {x:W/2+FOCAL*cx/cz,y:H/2-FOCAL*cy/cz,z:cz,s:FOCAL/cz};
+  return {cx:dx*b.R.x+dy*b.R.y+dz*b.R.z,
+          cy:dx*b.U.x+dy*b.U.y+dz*b.U.z,
+          cz:dx*b.F.x+dy*b.F.y+dz*b.F.z};
+}
+function project(x,y,z){
+  const c=camSpace(x,y,z);
+  if(c.cz<4)return null;
+  return {x:W/2+FOCAL*c.cx/c.cz,y:H/2-FOCAL*c.cy/c.cz,z:c.cz,s:FOCAL/c.cz};
+}
+// Fill a 3D polygon, clipped against the near plane (cz>=4) instead of
+// dropping it when one corner is behind the camera — otherwise the sea,
+// the near terrain and the runway strip vanish from the bottom of frame.
+function poly3(pts3,fill){
+  let pts=pts3.map(q=>camSpace(q[0],q[1],q[2]));
+  const clipped=[];
+  for(let i=0;i<pts.length;i++){
+    const cur=pts[i],prev=pts[(i+pts.length-1)%pts.length];
+    const curIn=cur.cz>=4,prevIn=prev.cz>=4;
+    if(curIn!==prevIn){
+      const t=(4-prev.cz)/(cur.cz-prev.cz);
+      clipped.push({cx:prev.cx+(cur.cx-prev.cx)*t,cy:prev.cy+(cur.cy-prev.cy)*t,cz:4});
+    }
+    if(curIn)clipped.push(cur);
+  }
+  if(clipped.length<3)return;
+  const sp=clipped.map(c=>({x:W/2+FOCAL*c.cx/c.cz,y:H/2-FOCAL*c.cy/c.cz}));
+  if(sp.every(q=>q.x<-80)||sp.every(q=>q.x>W+80)||sp.every(q=>q.y<-80)||sp.every(q=>q.y>H+80))return;
+  poly(sp,fill);
 }
 function poly(pts,fill){
   ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);
@@ -227,7 +262,7 @@ function drawScene(){
   sky.addColorStop(0,'#0d1440');sky.addColorStop(0.45,'#27407e');sky.addColorStop(0.72,'#7a5a9e');sky.addColorStop(1,'#e88ca0');
   ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
   // stars + aurora ribbons
-  for(const s of stars){ctx.globalAlpha=0.35+0.45*Math.abs(Math.sin(frame*0.02+s.tw));ctx.fillStyle='#fff';ctx.fillRect(s.x,s.y,s.r,s.r);}
+  for(const s of stars){ctx.globalAlpha=0.35+0.45*Math.abs(Math.sin(frame*0.02+s.tw));ctx.fillStyle='#fff';ctx.fillRect(s.x*W,s.y*H,s.r,s.r);}
   ctx.globalAlpha=1;
   for(let band=0;band<3;band++){
     ctx.beginPath();
@@ -242,9 +277,8 @@ function drawScene(){
   ctx.fillStyle='#fdf6d8';ctx.beginPath();ctx.arc(W-170,105,34,0,TAU);ctx.fill();
   ctx.fillStyle='rgba(13,20,64,0.85)';ctx.beginPath();ctx.arc(W-152,94,30,0,TAU);ctx.fill();
   setupCamera();
-  // sea
-  const seaPts=[[-9000,0,-9000],[9000,0,-9000],[9000,0,9000],[-9000,0,9000]].map(q=>project(q[0],q[1],q[2]));
-  if(seaPts.every(Boolean))poly(seaPts,'#17456e');
+  // sea (clipped at the near plane, so it fills everything below horizon)
+  poly3([[-9000,0,-9000],[9000,0,-9000],[9000,0,9000],[-9000,0,9000]],'#17456e');
   // terrain grid, painter-sorted
   const STEP=240,RANGE=4560,cells=[];
   for(let gx=-RANGE;gx<RANGE;gx+=STEP)for(let gz=-RANGE;gz<RANGE;gz+=STEP){
@@ -256,21 +290,16 @@ function drawScene(){
   cells.sort((a,b)=>b.d2-a.d2);
   for(const c of cells){
     const corners=[[c.gx,c.gz],[c.gx+STEP,c.gz],[c.gx+STEP,c.gz+STEP],[c.gx,c.gz+STEP]];
-    const pts=corners.map(q=>project(q[0],Math.max(terrainH(q[0],q[1]),0),q[1]));
-    if(pts.some(q=>!q))continue;
-    if(pts.every(q=>q.x<-300||q.x>W+300||q.y<-300||q.y>H+300))continue;
     const h=terrainH(c.gx+STEP/2,c.gz+STEP/2);
-    poly(pts,heightColor(h));
+    poly3(corners.map(q=>[q[0],Math.max(terrainH(q[0],q[1]),0),q[1]]),heightColor(h));
   }
   drawRunway();drawTrees();drawRings();drawPlane();
 }
 function drawRunway(){
   const y=RUNWAY_Y+1.2;
-  const strip=[[-55,-950],[55,-950],[55,950],[-55,950]].map(q=>project(q[0],y,q[1]));
-  if(strip.every(Boolean))poly(strip,'#333a45');
+  poly3([[-55,y,-950],[55,y,-950],[55,y,950],[-55,y,950]],'#333a45');
   for(let z=-880;z<920;z+=110){ // centreline dashes
-    const a=project(-4,y+0.4,z),b=project(4,y+0.4,z),c=project(4,y+0.4,z+55),d=project(-4,y+0.4,z+55);
-    if(a&&b&&c&&d)poly([a,b,c,d],'#f5f0dc');
+    poly3([[-4,y+0.4,z],[4,y+0.4,z],[4,y+0.4,z+55],[-4,y+0.4,z+55]],'#f5f0dc');
   }
   for(const sx of[-62,62])for(let z=-900;z<=900;z+=180){ // edge lights
     const q=project(sx,y+3,z);if(!q)continue;
@@ -278,8 +307,7 @@ function drawRunway(){
   }
   // threshold bars
   for(let i=-2;i<=2;i++){
-    const a=project(i*18-5,y+0.4,-930),b=project(i*18+5,y+0.4,-930),c=project(i*18+5,y+0.4,-855),d=project(i*18-5,y+0.4,-855);
-    if(a&&b&&c&&d)poly([a,b,c,d],'#ffffff');
+    poly3([[i*18-5,y+0.4,-930],[i*18+5,y+0.4,-930],[i*18+5,y+0.4,-855],[i*18-5,y+0.4,-855]],'#ffffff');
   }
 }
 function drawTrees(){
@@ -313,10 +341,10 @@ function drawRings(){
     if(active){ctx.shadowColor='#5cffc0';ctx.shadowBlur=26;}
     ctx.strokeStyle=done?'rgba(140,160,170,0.45)':active?'#5cffc0':'rgba(255,205,90,0.75)';
     ctx.lineWidth=clamp(rad*0.09,2,15);
-    ctx.beginPath();ctx.ellipse(0,0,rad,rad*squash,0,0,TAU);ctx.stroke();
+    ctx.beginPath();ctx.ellipse(0,0,rad*squash,rad,0,0,TAU);ctx.stroke();
     ctx.strokeStyle=active?'rgba(255,255,255,0.9)':'rgba(255,255,255,0.35)';
     ctx.lineWidth=clamp(rad*0.03,1,5);
-    ctx.beginPath();ctx.ellipse(0,0,rad*0.92,rad*0.92*squash,0,0,TAU);ctx.stroke();
+    ctx.beginPath();ctx.ellipse(0,0,rad*0.92*squash,rad*0.92,0,0,TAU);ctx.stroke();
     ctx.restore();
     if(active&&rad>14){ // beacon pillar of light
       const g=ctx.createLinearGradient(c.x,c.y,c.x,c.y+rad*2.4);
@@ -325,7 +353,7 @@ function drawRings(){
     }
     ctx.fillStyle=active?'#dffef0':'rgba(255,255,255,0.75)';
     ctx.font='bold '+clamp(rad*0.34,11,40)+'px sans-serif';ctx.textAlign='center';
-    ctx.fillText(String(i+1),c.x,c.y-rad*squash-8);
+    ctx.fillText(String(i+1),c.x,c.y-rad-8);
   }
 }
 function drawPlane(){
@@ -402,11 +430,14 @@ function drawHUD(){
   // heading strip
   panel(W/2-190,16,380,44);
   ctx.save();ctx.beginPath();ctx.rect(W/2-182,20,364,36);ctx.clip();
-  ctx.font='bold 16px sans-serif';ctx.textAlign='center';
-  for(let d=-60;d<=60;d+=10){
-    const val=((hdg+d)%360+360)%360, x=W/2+d*3;
+  ctx.font='bold 14px sans-serif';ctx.textAlign='center';
+  // Ticks sit on exact multiples of 10 degrees; the whole strip slides by
+  // the fractional offset so the centre marker reads the true heading.
+  const exactHdg=((p.heading*180/Math.PI)%360+360)%360;
+  for(let v=Math.floor((exactHdg-62)/10)*10;v<=exactHdg+62;v+=10){
+    const val=((v%360)+360)%360, x=W/2+(v-exactHdg)*3;
     ctx.fillStyle=val%90===0?'#ffd76a':'rgba(255,255,255,0.85)';
-    ctx.fillText(val===0?'N':val===90?'E':val===180?'S':val===270?'W':String(val/10),x,44);
+    ctx.fillText(val===0?'N':val===90?'E':val===180?'S':val===270?'W':String(val).padStart(3,'0'),x,44);
     ctx.fillRect(x-1,48,2,7);
   }
   ctx.restore();
@@ -480,13 +511,14 @@ function overlay(title,lines,accent){
   ctx.fillStyle='rgba(6,10,30,0.55)';ctx.fillRect(0,0,W,H);
   ctx.textAlign='center';
   ctx.shadowColor=accent;ctx.shadowBlur=30;
-  ctx.fillStyle='#fff';ctx.font='bold 84px sans-serif';ctx.fillText(title,W/2,215);
+  ctx.fillStyle='#fff';ctx.font='bold 84px sans-serif';ctx.fillText(title,W/2,H/2-145);
   ctx.shadowBlur=0;
   ctx.font='24px sans-serif';ctx.fillStyle='#dff3ff';
-  lines.forEach((l,i)=>ctx.fillText(l,W/2,292+i*40));
+  lines.forEach((l,i)=>ctx.fillText(l,W/2,H/2-68+i*40));
   ctx.textAlign='left';
 }
 function draw(){
+  ctx.setTransform(viewScale,0,0,viewScale,0,0);
   drawScene();
   if(mode==='title'){
     overlay('AURORA RING RUNNER',[
