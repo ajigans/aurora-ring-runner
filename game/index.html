@@ -21,6 +21,11 @@ const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
 // dimension has spare room simply shows more world (no letterbox bands,
 // no distortion). At exactly 1280x720 the scale is 1 and W=1280,H=720.
 let W=1280,H=720,viewScale=1;
+// Screenshot scenes (?shot=) frame everything inside the top 720 logical
+// px, so a taller capture viewport cropped to 1280x720 still shows the
+// plane, the ring and the bottom instruments whole.
+let safeFrame=false;
+function frameH(){return safeFrame?Math.min(H,720):H;}
 function fit(){
   cv.width=innerWidth;cv.height=innerHeight;
   viewScale=Math.min(innerWidth/1280,innerHeight/720);
@@ -222,7 +227,7 @@ function camSpace(x,y,z){
 function project(x,y,z){
   const c=camSpace(x,y,z);
   if(c.cz<4)return null;
-  return {x:W/2+FOCAL*c.cx/c.cz,y:H/2-FOCAL*c.cy/c.cz,z:c.cz,s:FOCAL/c.cz};
+  return {x:W/2+FOCAL*c.cx/c.cz,y:frameH()/2-FOCAL*c.cy/c.cz,z:c.cz,s:FOCAL/c.cz};
 }
 // Fill a 3D polygon, clipped against the near plane (cz>=4) instead of
 // dropping it when one corner is behind the camera — otherwise the sea,
@@ -240,7 +245,7 @@ function poly3(pts3,fill){
     if(curIn)clipped.push(cur);
   }
   if(clipped.length<3)return;
-  const sp=clipped.map(c=>({x:W/2+FOCAL*c.cx/c.cz,y:H/2-FOCAL*c.cy/c.cz}));
+  const sp=clipped.map(c=>({x:W/2+FOCAL*c.cx/c.cz,y:frameH()/2-FOCAL*c.cy/c.cz}));
   if(sp.every(q=>q.x<-80)||sp.every(q=>q.x>W+80)||sp.every(q=>q.y<-80)||sp.every(q=>q.y>H+80))return;
   poly(sp,fill);
 }
@@ -357,7 +362,7 @@ function drawRings(){
   }
 }
 function drawPlane(){
-  const p=plane,cx=W/2,cy=H*0.60;
+  const p=plane,cx=W/2,cy=frameH()*0.60;
   ctx.save();ctx.translate(cx,cy);ctx.rotate(p.roll*0.85);
   const bob=Math.sin(frame*0.11)*2.2*(p.onGround?0.3:1);
   ctx.translate(0,bob);
@@ -444,7 +449,7 @@ function drawHUD(){
   ctx.fillStyle='#5cffc0';ctx.beginPath();ctx.moveTo(W/2-7,16);ctx.lineTo(W/2+7,16);ctx.lineTo(W/2,27);ctx.closePath();ctx.fill();
   ctx.textAlign='left';
   // attitude indicator (bottom centre-left)
-  const ax=118,ay=H-104,ar=62;
+  const ax=118,ay=frameH()-104,ar=62;
   ctx.save();ctx.beginPath();ctx.arc(ax,ay,ar,0,TAU);ctx.clip();
   ctx.translate(ax,ay);ctx.rotate(-p.roll);ctx.translate(0,p.pitch*70);
   ctx.fillStyle='#3d7ac8';ctx.fillRect(-ar*1.6,-ar*1.8,ar*3.2,ar*1.8);
@@ -456,7 +461,7 @@ function drawHUD(){
   ctx.moveTo(ax-34,ay);ctx.lineTo(ax-10,ay);ctx.lineTo(ax,ay+7);ctx.lineTo(ax+10,ay);ctx.lineTo(ax+34,ay);ctx.stroke();
   ctx.fillStyle='#aee6ff';ctx.font='bold 13px sans-serif';ctx.textAlign='center';ctx.fillText('ATTITUDE',ax,ay+ar+18);ctx.textAlign='left';
   // speed gauge (bottom centre-right of attitude)
-  const gx=252,gy=H-104;
+  const gx=252,gy=frameH()-104;
   ctx.strokeStyle='rgba(92,255,192,0.6)';ctx.lineWidth=9;
   ctx.beginPath();ctx.arc(gx,gy,50,Math.PI*0.75,Math.PI*2.25);ctx.stroke();
   ctx.strokeStyle=kt<65?'#ff6a6a':'#5cffc0';
@@ -464,17 +469,17 @@ function drawHUD(){
   ctx.fillStyle='#fff';ctx.font='bold 26px sans-serif';ctx.textAlign='center';ctx.fillText(String(kt),gx,gy+8);
   ctx.fillStyle='#aee6ff';ctx.font='bold 12px sans-serif';ctx.fillText('KNOTS',gx,gy+66);ctx.textAlign='left';
   // throttle bar (right)
-  panel(W-92,H-252,58,224);
-  ctx.fillStyle='rgba(255,255,255,0.18)';ctx.fillRect(W-76,H-222,26,168);
+  panel(W-92,frameH()-252,58,224);
+  ctx.fillStyle='rgba(255,255,255,0.18)';ctx.fillRect(W-76,frameH()-222,26,168);
   const th=p.throttle*168;
-  const tg=ctx.createLinearGradient(0,H-54,0,H-222);
+  const tg=ctx.createLinearGradient(0,frameH()-54,0,frameH()-222);
   tg.addColorStop(0,'#5cffc0');tg.addColorStop(0.7,'#ffd76a');tg.addColorStop(1,'#ff6a4a');
-  ctx.fillStyle=tg;ctx.fillRect(W-76,H-54-th,26,th);
+  ctx.fillStyle=tg;ctx.fillRect(W-76,frameH()-54-th,26,th);
   ctx.fillStyle='#aee6ff';ctx.font='bold 12px sans-serif';ctx.textAlign='center';
-  ctx.fillText('THR',W-63,H-232);ctx.fillStyle='#fff';ctx.font='bold 16px sans-serif';
-  ctx.fillText(Math.round(p.throttle*100)+'%',W-63,H-36);ctx.textAlign='left';
+  ctx.fillText('THR',W-63,frameH()-232);ctx.fillStyle='#fff';ctx.font='bold 16px sans-serif';
+  ctx.fillText(Math.round(p.throttle*100)+'%',W-63,frameH()-36);ctx.textAlign='left';
   // minimap (bottom-right, above throttle panel is busy — put left of it)
-  const mx=W-252,my=H-212,ms=142;
+  const mx=W-252,my=frameH()-212,ms=142;
   panel(mx-8,my-8,ms+16,ms+16);
   ctx.fillStyle='#17456e';ctx.fillRect(mx,my,ms,ms);
   ctx.fillStyle='#2c7a46';ctx.beginPath();ctx.arc(mx+ms/2,my+ms/2,ms*0.40,0,TAU);ctx.fill();
@@ -503,18 +508,18 @@ function drawHUD(){
   if(msgT>0&&message){
     ctx.font='bold 23px sans-serif';ctx.textAlign='center';
     const w=ctx.measureText(message).width+44;
-    panel(W/2-w/2,H-78,w,46);
-    ctx.fillStyle='#fff';ctx.fillText(message,W/2,H-48);ctx.textAlign='left';
+    panel(W/2-w/2,frameH()-78,w,46);
+    ctx.fillStyle='#fff';ctx.fillText(message,W/2,frameH()-48);ctx.textAlign='left';
   }
 }
 function overlay(title,lines,accent){
   ctx.fillStyle='rgba(6,10,30,0.55)';ctx.fillRect(0,0,W,H);
   ctx.textAlign='center';
   ctx.shadowColor=accent;ctx.shadowBlur=30;
-  ctx.fillStyle='#fff';ctx.font='bold 84px sans-serif';ctx.fillText(title,W/2,H/2-145);
+  ctx.fillStyle='#fff';ctx.font='bold 84px sans-serif';ctx.fillText(title,W/2,frameH()/2-145);
   ctx.shadowBlur=0;
   ctx.font='24px sans-serif';ctx.fillStyle='#dff3ff';
-  lines.forEach((l,i)=>ctx.fillText(l,W/2,H/2-68+i*40));
+  lines.forEach((l,i)=>ctx.fillText(l,W/2,frameH()/2-68+i*40));
   ctx.textAlign='left';
 }
 function draw(){
@@ -551,18 +556,19 @@ function draw(){
 // ---------- deterministic screenshot scenes ----------
 const shot=new URLSearchParams(location.search).get('shot');
 if(shot){
-  frozen=true;reset();
+  frozen=true;safeFrame=true;reset();
   if(shot==='title'){
     mode='title';
     Object.assign(plane,{x:-900,y:560,z:-1500,heading:0.5,pitch:0.03,roll:-0.18,speed:72,throttle:0.7,onGround:false});
   }else if(shot==='takeoff'){
     mode='fly';score=0;timeLeft=178;
-    Object.assign(plane,{x:0,y:RUNWAY_Y+9,z:260,heading:0,pitch:0.10,roll:0.02,speed:41,throttle:1,onGround:false});
+    Object.assign(plane,{x:0,y:RUNWAY_Y+9,z:80,heading:0,pitch:0.06,roll:0.02,speed:41,throttle:1,onGround:false});
     say('Rotate! Ring 1 is straight ahead.');
   }else if(shot==='ring'){
     mode='fly';ringIdx=2;score=640;timeLeft=142;elapsed=58;
     const r=RINGS[2];
-    Object.assign(plane,{x:r.x-720,y:r.y-40,z:r.z-980,heading:Math.atan2(r.x-(r.x-720),r.z-(r.z-980)),pitch:0.05,roll:-0.22,speed:84,throttle:0.82,onGround:false});
+    // level flight ~650 m short of the ring so it fills the cover frame
+    Object.assign(plane,{x:r.x-385,y:r.y-55,z:r.z-524,heading:Math.atan2(385,524),pitch:0,roll:-0.14,speed:84,throttle:0.82,onGround:false});
     say('Ring 3 of 8 — line it up!');
   }else if(shot==='done'){
     mode='done';ringIdx=8;score=2485;timeLeft=47;elapsed=133;landedBonus=true;
